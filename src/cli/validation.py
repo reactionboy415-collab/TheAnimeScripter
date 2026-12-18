@@ -1,5 +1,6 @@
 import math
 import os
+import sys
 
 
 class CliValidationError(ValueError):
@@ -122,7 +123,7 @@ def validatePreviewPort(args):
         return
     try:
         port = int(port)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         raise CliValidationError(
             f"--preview_port must be a whole number (got {port!r})."
         ) from None
@@ -247,7 +248,7 @@ def interpolateFactorWarning(rawFactor, smooth, label=None, resample=0):
     flag = "the interpolation factor" if label else "--interpolate_factor"
     try:
         factor = float(rawFactor)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         raise CliValidationError(
             f"{_prefix(label)}Invalid {flag}: {rawFactor!r}. "
             "Expected a number of at least 1."
@@ -412,9 +413,31 @@ def validateStageFactors(drafts):
     return [warning for warning in warnings if warning]
 
 
+def validatePathEncoding(args):
+    """On Windows, encoders like Nelux fail if paths cannot be represented in 
+    the system's active multi-byte code page (ANSI/MBCS)."""
+    if sys.platform != "win32":
+        return
+    for attr in ("input", "output", "mask", "segment_mask", "custom_model"):
+        path = getattr(args, attr, None)
+        if not path or not isinstance(path, str):
+            continue
+        try:
+            # Test if the absolute path is representable in the system's ANSI code page
+            os.path.abspath(path).encode("mbcs")
+        except (UnicodeEncodeError, LookupError):
+            raise CliValidationError(
+                f"The {attr} path contains Unicode characters that your Windows "
+                "locale cannot map to a legacy code page, which will cause the "
+                f"encoder to fail: {path}. Please use ASCII characters in "
+                "your file and folder names."
+            )
+
+
 def applyRuntimeValidation(args):
     from src.cli.stageOrder import stageDrafts, syncStageGlobals
 
+    validatePathEncoding(args)
     drafts = stageDrafts(args)
     if drafts is None:
         validateCustomUpscaleModel(args)
